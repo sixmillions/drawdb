@@ -82,9 +82,20 @@ function quoteColumn(str, db) {
 }
 
 export function buildSQLFromAST(ast, db = DB.MYSQL) {
+  if (ast.type === "unary_expr") {
+    const expression = `${ast.operator} ${buildSQLFromAST(ast.expr, db)}`;
+    return ast.parentheses ? `(${expression})` : expression;
+  }
+
   if (ast.type === "binary_expr") {
     const leftSQL = buildSQLFromAST(ast.left, db);
-    const rightSQL = buildSQLFromAST(ast.right, db);
+    const rightSQL =
+      (ast.operator === "IN" || ast.operator === "NOT IN") &&
+      ast.right.type === "expr_list"
+        ? `(${ast.right.value
+            .map((v) => (v.type === "null" ? "NULL" : buildSQLFromAST(v, db)))
+            .join(", ")})`
+        : buildSQLFromAST(ast.right, db);
     const expression = `${leftSQL} ${ast.operator} ${rightSQL}`;
     return ast.parentheses ? `(${expression})` : expression;
   }
@@ -112,7 +123,9 @@ export function buildSQLFromAST(ast, db = DB.MYSQL) {
   } else if (ast.type === "column_ref") {
     return quoteColumn(ast.column, db);
   } else if (ast.type === "expr_list") {
-    return ast.value.map((v) => v.value).join(" AND ");
+    return ast.value
+      .map((v) => (v.type === "null" ? "NULL" : buildSQLFromAST(v, db)))
+      .join(" AND ");
   } else {
     return typeof ast.value === "string" ? "'" + ast.value + "'" : ast.value;
   }
